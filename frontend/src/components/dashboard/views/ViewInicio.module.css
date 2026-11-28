@@ -58,11 +58,61 @@
   outline: none;
 }
 
+/* ── Selector de calendario pequeño ── */
+.calendarpicker {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.calNavBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  border: 1px solid var(--beige-dark);
+  background: var(--bg-base);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: all 0.15s;
+  padding: 0;
+}
+
+.calNavBtn:hover {
+  background: var(--beige-dark);
+}
+
+.calSelect {
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--beige-dark);
+  background: var(--bg-surface);
+  font-size: 0.85rem;
+  font-family: inherit;
+  color: var(--text-main);
+  cursor: pointer;
+  outline: none;
+}
+
 /* ── Grid de métricas ── */
 .metricsGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(4, 1fr);
   gap: 1rem;
+}
+
+@media (max-width: 900px) {
+  .metricsGrid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .metricsGrid {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ── Grids de gráficos ── */

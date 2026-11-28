@@ -1,30 +1,22 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
-import type { Prestamo, Libro, TurnoAdmin, SeveridadDano } from '@/types';
-import { storage } from '@/lib/storage';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import type { Prestamo, Libro, TurnoAdmin, SeveridadDano, EstadoPosterior } from '@/types';
+import { api, describirError, notifyDataChange, onDataChange } from '@/lib/api';
 
 /* ────────────────────────────────────────
    usePrestamos — Crear préstamos y
    registrar devoluciones (con daño opcional)
 ──────────────────────────────────────── */
 
-const DIAS_LIMITE_PRESTAMO = 7;
-
-function generarIdPrestamo(prestamos: Prestamo[]): string {
-  const nums = prestamos
-    .map((p) => parseInt(p.id.replace(/\D/g, ''), 10))
-    .filter((n) => !isNaN(n));
-  const max = nums.length > 0 ? Math.max(...nums) : 999;
-  return `#P-${max + 1}`;
-}
-
 export interface NuevoPrestamoData {
   libro: Libro;
   /** ID de la copia específica a prestar. Si es null, se usa la primera disponible. */
   copiaId: string | null;
-  /** Nombre libre del prestatario (sin necesidad de socio registrado) */
+  /** Nombre del prestatario (apellido, nombre del socio seleccionado) */
   prestatario: string;
+  /** Referencia al socio registrado */
+  socioId?: string;
 }
 
 export interface DevolucionData {
@@ -33,15 +25,32 @@ export interface DevolucionData {
   dano?: {
     severidad: SeveridadDano;
     descripcion: string;
+    /** Estado posterior del ejemplar tras la devolución */
+    estadoPosterior?: EstadoPosterior;
   };
 }
 
 export function usePrestamos(
   turnoAdmin: TurnoAdmin,
   registrarAccion: (cat: 'Préstamos', accion: string, desc: string, turno: TurnoAdmin) => void,
-  onCopiaEstado: (libroId: string, copiaId: string, estado: 'prestado' | 'disponible' | 'dañado') => void,
 ) {
-  const [prestamos, setPrestamos] = useState<Prestamo[]>(() => storage.getPrestamos());
+  const [prestamos, setPrestamos] = useState<Prestamo[]>([]);
+  const peticion = useRef(0);
+
+  const refrescar = useCallback(async () => {
+    const actual = ++peticion.current;
+    try {
+      const datos = await api.prestamos.list();
+      if (actual === peticion.current) setPrestamos(datos);
+    } catch (error) {
+      console.error('[prestamos]', describirError(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refrescar();
+    return onDataChange('prestamos', () => void refrescar());
+  }, [refrescar]);
 
   /* ── Verificar morosidad al leer ── */
   const actualizarMorosidad = useCallback((lista: Prestamo[]): Prestamo[] => {
@@ -56,105 +65,75 @@ export function usePrestamos(
 
   /* ── Crear préstamo ── */
   const crearPrestamo = useCallback(
-    (data: NuevoPrestamoData): Prestamo | null => {
-      const { libro, prestatario } = data;
+    async (data: NuevoPrestamoData): Promise<Prestamo | null> => {
+      const copiaId =
+        data.copiaId ??
+        data.libro.copias.find((c) => c.estado === 'disponible')?.id;
 
-      // Encontrar copia disponible
-      const copia =
-        (data.copiaId ? libro.copias.find((c) => c.id === data.copiaId) : null) ??
-        libro.copias.find((c) => c.estado === 'disponible');
+      if (!copiaId || !data.socioId) return null;
 
-      if (!copia || copia.estado !== 'disponible') return null;
-
-      const ahora = new Date();
-      const limite = new Date(ahora.getTime() + DIAS_LIMITE_PRESTAMO * 24 * 60 * 60 * 1000);
-
-      const actual = storage.getPrestamos();
-      const nuevo: Prestamo = {
-        id:              generarIdPrestamo(actual),
-        libroId:         libro.id,
-        libroTitulo:     libro.titulo,
-        copiaId:         copia.id,
-        prestatario,
-        fechaPrestamo:   ahora.toISOString(),
-        fechaLimite:     limite.toISOString(),
-        estado:          'prestado',
-        turnoAdmin,
-      };
-
-      const actualizado = [nuevo, ...actual];
-      storage.setPrestamos(actualizado);
-      setPrestamos(actualizado);
-
-      // Marcar copia como prestada
-      onCopiaEstado(libro.id, copia.id, 'prestado');
-
-      registrarAccion(
-        'Préstamos',
-        'Nuevo Préstamo Registrado',
-        `Préstamo ${nuevo.id} de "${libro.titulo}" otorgado a ${prestatario} (Vencimiento: ${limite.toLocaleDateString('es-AR')}).`,
-        turnoAdmin
-      );
-
-      return nuevo;
+      try {
+        const nuevo = await api.prestamos.create({
+          socioId: data.socioId,
+          copiaId,
+        });
+        notifyDataChange('prestamos', 'libros', 'socios');
+        registrarAccion(
+          'Préstamos',
+          'Nuevo Préstamo Registrado',
+          `Préstamo ${nuevo.id} de "${nuevo.libroTitulo}" otorgado a ${nuevo.prestatario} (Vencimiento: ${new Date(nuevo.fechaLimite).toLocaleDateString('es-AR')}).`,
+          turnoAdmin
+        );
+        return nuevo;
+      } catch (error) {
+        console.error('[prestamos] crear:', describirError(error));
+        return null;
+      }
     },
-    [turnoAdmin, registrarAccion, onCopiaEstado]
+    [turnoAdmin, registrarAccion]
   );
 
   /* ── Registrar devolución ── */
   const registrarDevolucion = useCallback(
-    (data: DevolucionData): void => {
-      setPrestamos((prev) => {
-        const prestamo = prev.find((p) => p.id === data.prestamoId);
-        if (!prestamo) return prev;
-
-        const actualizado = prev.map((p) =>
-          p.id === data.prestamoId
-            ? { ...p, estado: 'devuelto' as const, fechaDevolucion: new Date().toISOString() }
-            : p
-        );
-        storage.setPrestamos(actualizado);
-
-        // Marcar copia como disponible o dañada
-        const estadoCopia = data.dano ? 'dañado' : 'disponible';
-        onCopiaEstado(prestamo.libroId, prestamo.copiaId, estadoCopia);
-
-        registrarAccion(
-          'Préstamos',
-          'Devolución Registrada',
-          `Devuelto préstamo ${prestamo.id} — "${prestamo.libroTitulo}" por ${prestamo.prestatario}.${data.dano ? ` Con daño: ${data.dano.descripcion}` : ''}`,
-          turnoAdmin
-        );
-
-        return actualizado;
-      });
+    async (data: DevolucionData): Promise<void> => {
+      const prestamo = prestamos.find((p) => p.id === data.prestamoId);
+      try {
+        await api.prestamos.update(data.prestamoId, { estado: 'devuelto' });
+        notifyDataChange('prestamos', 'libros', 'socios');
+        if (prestamo) {
+          registrarAccion(
+            'Préstamos',
+            'Devolución Registrada',
+            `Devuelto préstamo ${prestamo.id} — "${prestamo.libroTitulo}" por ${prestamo.prestatario}.${data.dano ? ` Con daño: ${data.dano.descripcion}` : ''}`,
+            turnoAdmin
+          );
+        }
+      } catch (error) {
+        console.error('[prestamos] devolución:', describirError(error));
+      }
     },
-    [turnoAdmin, registrarAccion, onCopiaEstado]
+    [prestamos, turnoAdmin, registrarAccion]
   );
 
   /* ── Eliminar préstamos por IDs ── */
   const eliminarPrestamos = useCallback(
-    (ids: string[]): void => {
-      setPrestamos((prev) => {
-        const idSet = new Set(ids);
-        // Restaurar copias a disponible si el préstamo estaba activo
-        prev
-          .filter((p) => idSet.has(p.id) && (p.estado === 'prestado' || p.estado === 'moroso'))
-          .forEach((p) => onCopiaEstado(p.libroId, p.copiaId, 'disponible'));
-
-        const actualizado = prev.filter((p) => !idSet.has(p.id));
-        storage.setPrestamos(actualizado);
-
-        registrarAccion(
-          'Préstamos',
-          'Préstamos Eliminados',
-          `Se eliminaron ${ids.length} registro${ids.length !== 1 ? 's' : ''} de préstamos.`,
-          turnoAdmin
-        );
-        return actualizado;
-      });
+    async (ids: string[]): Promise<void> => {
+      for (const id of ids) {
+        try {
+          await api.prestamos.remove(id);
+        } catch (error) {
+          console.error('[prestamos] eliminar:', describirError(error));
+        }
+      }
+      notifyDataChange('prestamos', 'libros', 'socios');
+      registrarAccion(
+        'Préstamos',
+        'Préstamos Eliminados',
+        `Se eliminaron ${ids.length} registro${ids.length !== 1 ? 's' : ''} de préstamos.`,
+        turnoAdmin
+      );
     },
-    [turnoAdmin, registrarAccion, onCopiaEstado]
+    [turnoAdmin, registrarAccion]
   );
 
   /* ── Lista con morosidad actualizada ── */

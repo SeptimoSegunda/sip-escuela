@@ -10,23 +10,34 @@ import {
   faSkullCrossbones,
   faList,
   faMagnifyingGlass,
-  faTrashCan,
   faTrash,
+  faFolderOpen,
 } from '@fortawesome/free-solid-svg-icons';
-import type { Dano, SeveridadDano } from '@/types';
+import type { Dano, Socio, SeveridadDano, Libro, EstadoCopia } from '@/types';
+import Modal from '@/components/ui/Modal';
 import MetricCard from '@/components/dashboard/ui/MetricCard';
-import Badge, { type BadgeVariant } from '@/components/dashboard/ui/Badge';
+import Badge from '@/components/dashboard/ui/Badge';
+import { severidadToBadge, severidadLabel, ordenSeveridad, formatFechaHora } from '@/lib/utils';
 import styles from './ViewDanos.module.css';
 
 interface ViewDanosProps {
   danos: Dano[];
+  socios: Socio[];
+  libros?: Libro[];
   onRegistrarDano: () => void;
   onEliminar: (ids: string[]) => void;
+  onVerDetalle: (socioId: string) => void;
+  onCambiarEstadoCopia?: (libroId: string, copiaId: string, estado: EstadoCopia) => void;
+  onBusquedaAsistida?: () => void;
 }
 
 /* ── Tipos derivados para la tabla de antecedentes ── */
 interface AntecedentePersona {
   responsable: string;
+  /** IDs de los daños asociados a este responsable */
+  danosIds: string[];
+  /** ID del socio registrado, si se encuentra en la lista de socios */
+  socioId?: string;
   totalIncidencias: number;
   severidadMax: SeveridadDano;
   desglose: { leve: number; moderado: number; catastrofico: number };
@@ -35,56 +46,50 @@ interface AntecedentePersona {
 
 type FiltroAntecedente = 'all' | 'criticos';
 
-function severidadToBadge(s: SeveridadDano): BadgeVariant {
-  switch (s) {
-    case 'leve':         return 'available';
-    case 'moderado':     return 'warning';
-    case 'catastrofico': return 'low';
-  }
+interface ConfirmState {
+  open: boolean;
+  title: string;
+  message: string;
+  onConfirm: () => void;
 }
 
-function severidadLabel(s: SeveridadDano): string {
-  switch (s) {
-    case 'leve':         return 'Leve';
-    case 'moderado':     return 'Moderado';
-    case 'catastrofico': return 'CATASTRÓFICO';
-  }
-}
-
-function ordenSeveridad(s: SeveridadDano): number {
-  return s === 'catastrofico' ? 3 : s === 'moderado' ? 2 : 1;
-}
-
-function formatFecha(iso: string): string {
-  try {
-    return new Date(iso).toLocaleDateString('es-AR', {
-      day: '2-digit', month: '2-digit', year: 'numeric',
-    });
-  } catch {
-    return iso;
-  }
-}
-
-export default function ViewDanos({ danos, onRegistrarDano, onEliminar }: ViewDanosProps) {
+export default function ViewDanos({ danos, socios, onRegistrarDano, onEliminar, onVerDetalle }: ViewDanosProps) {
   const [filtro, setFiltro] = useState<FiltroAntecedente>('all');
   const [busqueda, setBusqueda] = useState('');
   const [modoBorrado, setModoBorrado] = useState(false);
   const [seleccionados, setSeleccionados] = useState<Set<string>>(new Set());
+  const [confirmModal, setConfirmModal] = useState<ConfirmState>({
+    open: false,
+    title: '',
+    message: '',
+    onConfirm: () => {},
+  });
 
-  /* ── Métricas ── */
-  const totalDanos     = danos.length;
-  const danosLeves     = danos.filter((d) => d.severidad === 'leve').length;
+  /* ── Modal de detalle del daño ── */
+  const [danoSeleccionado, setDanoSeleccionado] = useState<Dano | null>(null);
+  const abiertoModalDetalle = !!danoSeleccionado;
+
+  /* ── Datos ── */
+  const totalDanos = danos.length;
+  const danosLeves = danos.filter((d) => d.severidad === 'leve').length;
   const danosModerados = danos.filter((d) => d.severidad === 'moderado').length;
-  const danosCat       = danos.filter((d) => d.severidad === 'catastrofico').length;
+  const danosCat = danos.filter((d) => d.severidad === 'catastrofico').length;
 
-  /* ── Antecedentes agrupados por responsable ── */
+  /* ── Antecedentes agrupados por responsable (filtrados por período) ── */
   const antecedentes = useMemo<AntecedentePersona[]>(() => {
     const map = new Map<string, AntecedentePersona>();
 
     danos.forEach((d) => {
       if (!map.has(d.responsable)) {
+        // Buscar si el responsable corresponde a un socio registrado
+        const socioMatch = d.socioId
+          ? socios.find((s) => s.id === d.socioId)
+          : socios.find((s) => `${s.apellido}, ${s.nombre}` === d.responsable);
+
         map.set(d.responsable, {
           responsable: d.responsable,
+          danosIds: [],
+          socioId: socioMatch?.id,
           totalIncidencias: 0,
           severidadMax: 'leve',
           desglose: { leve: 0, moderado: 0, catastrofico: 0 },
@@ -93,6 +98,7 @@ export default function ViewDanos({ danos, onRegistrarDano, onEliminar }: ViewDa
       }
 
       const entry = map.get(d.responsable)!;
+      entry.danosIds.push(d.id);
       entry.totalIncidencias++;
       entry.desglose[d.severidad]++;
       if (ordenSeveridad(d.severidad) > ordenSeveridad(entry.severidadMax)) {
@@ -104,7 +110,7 @@ export default function ViewDanos({ danos, onRegistrarDano, onEliminar }: ViewDa
     return Array.from(map.values()).sort(
       (a, b) => ordenSeveridad(b.severidadMax) - ordenSeveridad(a.severidadMax)
     );
-  }, [danos]);
+  }, [danos, socios]);
 
   const personasConAntecedentes = antecedentes.length;
 
@@ -118,28 +124,31 @@ export default function ViewDanos({ danos, onRegistrarDano, onEliminar }: ViewDa
     return lista;
   }, [antecedentes, filtro, busqueda]);
 
-  /* ── Filtrado vista individual (modo borrado) ── */
-  const danosFiltrados = useMemo(() => {
-    let lista = danos;
-    if (filtro === 'criticos') lista = lista.filter((d) => d.severidad === 'catastrofico');
-    const q = busqueda.toLowerCase();
-    if (q) lista = lista.filter((d) =>
-      `${d.responsable} ${d.libroTitulo} ${d.id}`.toLowerCase().includes(q)
-    );
-    return lista;
-  }, [danos, filtro, busqueda]);
-
-  /* ── Selección grupal ── */
-  const toggleSeleccion = (id: string) => {
+  /* ── Borrado grupal ── */
+  const toggleSeleccion = (ids: string[]) => {
     setSeleccionados((prev) => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      const todosEstan = ids.every((id) => next.has(id));
+      if (todosEstan) {
+        ids.forEach((id) => next.delete(id));
+      } else {
+        ids.forEach((id) => next.add(id));
+      }
       return next;
     });
   };
 
+  const todosDanosIds = useMemo(
+    () => antecedentesFiltrados.flatMap((a) => a.danosIds),
+    [antecedentesFiltrados]
+  );
+
   const toggleTodos = (checked: boolean) => {
-    setSeleccionados(checked ? new Set(danosFiltrados.map((d) => d.id)) : new Set());
+    if (checked) {
+      setSeleccionados(new Set(todosDanosIds));
+    } else {
+      setSeleccionados(new Set());
+    }
   };
 
   const handleCancelar = () => {
@@ -149,12 +158,20 @@ export default function ViewDanos({ danos, onRegistrarDano, onEliminar }: ViewDa
 
   const handleEliminar = () => {
     if (seleccionados.size === 0) return;
-    onEliminar(Array.from(seleccionados));
-    handleCancelar();
+    const cantidad = seleccionados.size;
+    setConfirmModal({
+      open: true,
+      title: 'Confirmar Borrado de Daños',
+      message: `¿Estás seguro de que deseas eliminar permanentemente ${cantidad} registro${cantidad !== 1 ? 's' : ''} de daño${cantidad !== 1 ? 's' : ''}? Esta acción no se puede deshacer.`,
+      onConfirm: () => {
+        onEliminar(Array.from(seleccionados));
+        handleCancelar();
+      },
+    });
   };
 
-  const todosSeleccionados =
-    danosFiltrados.length > 0 && seleccionados.size === danosFiltrados.length;
+  const getTodosSeleccionados = () =>
+    todosDanosIds.length > 0 && todosDanosIds.every((id) => seleccionados.has(id));
 
   return (
     <div className={styles.viewWrapper}>
@@ -241,7 +258,6 @@ export default function ViewDanos({ danos, onRegistrarDano, onEliminar }: ViewDa
             <input
               id="antecedentesSearchInput"
               type="text"
-              placeholder={modoBorrado ? 'Buscar por responsable, libro o ID...' : 'Buscar responsable por nombre...'}
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
               className={styles.searchInput}
@@ -257,7 +273,7 @@ export default function ViewDanos({ danos, onRegistrarDano, onEliminar }: ViewDa
             onClick={() => { setModoBorrado((v) => !v); setSeleccionados(new Set()); }}
             type="button"
           >
-            <FontAwesomeIcon icon={faTrashCan} /> Modo Borrado Grupal
+            <FontAwesomeIcon icon={faTrash} /> Borrado grupal
           </button>
 
           {modoBorrado && seleccionados.size > 0 && (
@@ -285,84 +301,54 @@ export default function ViewDanos({ danos, onRegistrarDano, onEliminar }: ViewDa
           )}
         </div>
 
-        {/* Tabla */}
+        {/* Tabla fija de antecedentes con columna opcional de borrado */}
         <div className={styles.tableWrapper}>
-          {modoBorrado ? (
-            /* Vista de registros individuales con checkboxes */
-            <table className={styles.dataTable}>
-              <thead>
-                <tr>
+          <table className={styles.dataTable}>
+            <thead>
+              <tr>
+                {modoBorrado && (
                   <th className={styles.thCheck}>
                     <input
                       type="checkbox"
                       title="Seleccionar todos"
-                      checked={todosSeleccionados}
+                      checked={getTodosSeleccionados()}
                       onChange={(e) => toggleTodos(e.target.checked)}
                     />
                   </th>
-                  <th>ID</th>
-                  <th>Libro</th>
-                  <th>Responsable</th>
-                  <th>Severidad</th>
-                  <th>Descripción</th>
-                  <th>Fecha</th>
-                </tr>
-              </thead>
-              <tbody id="danosIndividualTableBody">
-                {danosFiltrados.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className={styles.emptyState}>
-                      No hay registros de daños para mostrar.
-                    </td>
-                  </tr>
-                ) : (
-                  danosFiltrados.map((d) => (
-                    <tr key={d.id} className={seleccionados.has(d.id) ? styles.rowSeleccionada : undefined}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={seleccionados.has(d.id)}
-                          onChange={() => toggleSeleccion(d.id)}
-                          aria-label={`Seleccionar daño ${d.id}`}
-                        />
-                      </td>
-                      <td className={styles.cellMono}>{d.id}</td>
-                      <td>{d.libroTitulo}</td>
-                      <td>{d.responsable}</td>
-                      <td>
-                        <Badge variant={severidadToBadge(d.severidad)}>
-                          {severidadLabel(d.severidad)}
-                        </Badge>
-                      </td>
-                      <td className={styles.descripcionCell}>{d.descripcion}</td>
-                      <td className={styles.cellMono}>{formatFecha(d.fecha)}</td>
-                    </tr>
-                  ))
                 )}
-              </tbody>
-            </table>
-          ) : (
-            /* Vista agrupada por responsable (vista normal) */
-            <table className={styles.dataTable}>
-              <thead>
+                <th>Responsable</th>
+                <th>Total Incidencias</th>
+                <th>Severidad Máxima</th>
+                <th>Desglose</th>
+                <th>Estado Disciplinario</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="antecedentesTableBody">
+              {antecedentesFiltrados.length === 0 ? (
                 <tr>
-                  <th>Responsable</th>
-                  <th>Total Incidencias</th>
-                  <th>Severidad Máxima</th>
-                  <th>Desglose</th>
-                  <th>Estado Disciplinario</th>
+                  <td colSpan={modoBorrado ? 7 : 6} className={styles.emptyState}>
+                    No hay registros de daños para mostrar.
+                  </td>
                 </tr>
-              </thead>
-              <tbody id="antecedentesTableBody">
-                {antecedentesFiltrados.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className={styles.emptyState}>
-                      No hay registros de daños para mostrar.
-                    </td>
-                  </tr>
-                ) : (
-                  antecedentesFiltrados.map((a) => (
-                    <tr key={a.responsable}>
+              ) : (
+                antecedentesFiltrados.map((a) => {
+                  const estaSeleccionado = a.danosIds.length > 0 && a.danosIds.every((id) => seleccionados.has(id));
+                  return (
+                    <tr
+                      key={a.responsable}
+                      className={modoBorrado && estaSeleccionado ? styles.rowSeleccionada : undefined}
+                    >
+                      {modoBorrado && (
+                        <td className={styles.thCheck}>
+                          <input
+                            type="checkbox"
+                            checked={estaSeleccionado}
+                            onChange={() => toggleSeleccion(a.danosIds)}
+                            aria-label={`Seleccionar registros de ${a.responsable}`}
+                          />
+                        </td>
+                      )}
                       <td>{a.responsable}</td>
                       <td className={styles.incidenciasNum}>{a.totalIncidencias}</td>
                       <td>
@@ -380,14 +366,173 @@ export default function ViewDanos({ danos, onRegistrarDano, onEliminar }: ViewDa
                           {a.esCritico ? 'Caso Crítico' : 'Con Antecedentes'}
                         </Badge>
                       </td>
+                      <td>
+                        {a.socioId && (
+                          <button
+                            type="button"
+                            className={styles.btnVerDetalle}
+                            onClick={() => onVerDetalle(a.socioId!)}
+                            title="Ver expediente del socio"
+                          >
+                            <FontAwesomeIcon icon={faFolderOpen} /> Ver detalle
+                          </button>
+                        )}
+                      </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </section>
+
+      {/* ── Modal de detalle del daño ── */}
+      <Modal
+        open={abiertoModalDetalle}
+        onClose={() => setDanoSeleccionado(null)}
+        title="Detalle del Daño"
+        id="modalDetalleDano"
+      >
+        {danoSeleccionado && (
+          <div style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '1rem'
+          }}>
+            {/* Cabecera con severidad */}
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.5rem'
+            }}>
+              <div>
+                <h3 style={{
+                  margin: 0,
+                  fontSize: '1.1rem',
+                  fontWeight: 700,
+                  color: 'var(--text-main)'
+                }}>
+                  {danoSeleccionado.libroTitulo}
+                </h3>
+                <p style={{
+                  margin: '0.25rem 0 0',
+                  fontSize: '0.85rem',
+                  color: 'var(--text-muted)'
+                }}>
+                  ID: <span className={styles.cellMono}>{danoSeleccionado.id}</span>
+                </p>
+              </div>
+              <Badge variant={severidadToBadge(danoSeleccionado.severidad)}>
+                {severidadLabel(danoSeleccionado.severidad)}
+              </Badge>
+            </div>
+
+            {/* Información del daño */}
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: '0.75rem'
+            }}>
+              <div>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Responsable</span>
+                <p style={{ margin: '0.25rem 0 0', fontWeight: 600, fontSize: '0.9rem' }}>
+                  {danoSeleccionado.responsable}
+                </p>
+              </div>
+              <div>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Fecha</span>
+                <p style={{ margin: '0.25rem 0 0', fontWeight: 600, fontSize: '0.9rem' }}>
+                  {formatFechaHora(danoSeleccionado.fecha)}
+                </p>
+              </div>
+              <div>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Turno</span>
+                <p style={{ margin: '0.25rem 0 0', fontWeight: 600, fontSize: '0.9rem' }}>
+                  {danoSeleccionado.turnoAdmin}
+                </p>
+              </div>
+            </div>
+
+            {/* Descripción completa */}
+            <div>
+              <span style={{
+                fontSize: '0.75rem',
+                color: 'var(--text-muted)',
+                marginBottom: '0.4rem',
+                display: 'block'
+              }}>
+                Descripción del Daño
+              </span>
+              <div style={{
+                backgroundColor: 'var(--bg-base)',
+                border: '1px solid var(--beige-dark)',
+                borderRadius: '8px',
+                padding: '0.85rem',
+                minHeight: '3.5rem',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                fontSize: '0.9rem',
+                lineHeight: '1.5',
+                color: 'var(--text-main)'
+              }}>
+                {danoSeleccionado.descripcion}
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal de Confirmación */}
+      <Modal
+        open={confirmModal.open}
+        onClose={() => setConfirmModal((prev) => ({ ...prev, open: false }))}
+        title={confirmModal.title}
+        size="sm"
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem', padding: '0.5rem 0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <div style={{
+              width: '42px',
+              height: '42px',
+              borderRadius: '50%',
+              background: '#fee2e2',
+              color: '#dc2626',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '1.2rem',
+              flexShrink: 0
+            }}>
+              <FontAwesomeIcon icon={faTriangleExclamation} />
+            </div>
+            <p style={{ margin: 0, color: 'var(--text-main)', fontSize: '0.95rem', lineHeight: 1.5 }}>
+              {confirmModal.message}
+            </p>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '0.5rem' }}>
+            <button
+              type="button"
+              className={styles.btnSecondarySmall}
+              onClick={() => setConfirmModal((prev) => ({ ...prev, open: false }))}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className={styles.btnDanger}
+              onClick={() => {
+                confirmModal.onConfirm();
+                setConfirmModal((prev) => ({ ...prev, open: false }));
+              }}
+            >
+              <FontAwesomeIcon icon={faTrash} style={{ marginRight: '0.4rem' }} /> Eliminar
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

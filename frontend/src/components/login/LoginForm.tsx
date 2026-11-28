@@ -12,22 +12,10 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import InputField from './InputField';
 import { guardarSesion } from '@/hooks/useAuth';
+import { api, describirError } from '@/lib/api';
 import styles from './LoginForm.module.css';
 
 type Turno = 'Turno Mañana' | 'Turno Tarde';
-
-function resolverTurno(usuario: string, contrasena: string): Turno | null {
-  const u = usuario.trim().toLowerCase();
-  const p = contrasena.trim();
-
-  if ((u === 'adminmañana' || u === 'adminmanana') && p === '1234') {
-    return 'Turno Mañana';
-  }
-  if (u === 'admintarde' && p === '1234') {
-    return 'Turno Tarde';
-  }
-  return null;
-}
 
 export default function LoginForm() {
   const router = useRouter();
@@ -38,7 +26,7 @@ export default function LoginForm() {
   const [isSuccess, setIsSuccess] = useState(false);
   const [assignedTurno, setAssignedTurno] = useState<Turno | null>(null);
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
 
@@ -51,29 +39,33 @@ export default function LoginForm() {
       return;
     }
 
-    const turno = resolverTurno(username, password);
-    if (!turno) {
-      setError('Credenciales incorrectas. Consulta los datos de acceso al pie.');
-      return;
-    }
-
-    setAssignedTurno(turno);
     setIsLoading(true);
 
-    setTimeout(() => {
+    try {
+      const sesion = await api.auth.login({
+        usuario: username.trim(),
+        contrasena: password,
+      });
+
+      const turno = sesion.turnoAdmin;
+
       try {
-        guardarSesion(turno, username.trim().toLowerCase());
+        guardarSesion(turno, sesion.usuario.username);
       } catch (err) {
         console.error('Error al guardar en localStorage', err);
       }
 
+      setAssignedTurno(turno);
       setIsLoading(false);
       setIsSuccess(true);
 
       setTimeout(() => {
         router.push('/dashboard');
       }, 600);
-    }, 400);
+    } catch (err) {
+      setIsLoading(false);
+      setError(describirError(err));
+    }
   };
 
   return (
@@ -89,7 +81,6 @@ export default function LoginForm() {
         id="inputUsername"
         label="Usuario"
         type="text"
-        placeholder="Usuario"
         value={username}
         onChange={(e) => {
           setUsername(e.target.value);
@@ -103,7 +94,6 @@ export default function LoginForm() {
         id="inputPassword"
         label="Contraseña"
         type="password"
-        placeholder="••••••••"
         value={password}
         onChange={(e) => {
           setPassword(e.target.value);

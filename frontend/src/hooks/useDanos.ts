@@ -1,98 +1,96 @@
 'use client';
 
-import { useState, useCallback } from 'react';
-import type { Dano, SeveridadDano, TurnoAdmin } from '@/types';
-import { storage } from '@/lib/storage';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import type { Dano, SeveridadDano, TurnoAdmin, EstadoPosterior } from '@/types';
+import { api, describirError, notifyDataChange, onDataChange } from '@/lib/api';
 
 /* ────────────────────────────────────────
    useDanos — Registro de daños a libros
 ──────────────────────────────────────── */
 
-function generarIdDano(danos: Dano[]): string {
-  const nums = danos
-    .map((d) => parseInt(d.id.replace(/\D/g, ''), 10))
-    .filter((n) => !isNaN(n));
-  const max = nums.length > 0 ? Math.max(...nums) : 1000;
-  return `#D-${max + 1}`;
-}
-
 export interface NuevoDanoData {
   libroId: string;
   libroTitulo: string;
   copiaId: string;
-  /** Nombre libre del responsable (sin necesidad de socio registrado) */
+  /** Nombre del responsable (apellido, nombre del socio seleccionado) */
   responsable: string;
+  /** Referencia al socio registrado */
+  socioId?: string;
   severidad: SeveridadDano;
   descripcion: string;
+  /** Estado posterior del ejemplar tras registrar el daño */
+  estadoPosterior?: EstadoPosterior;
 }
 
 export function useDanos(
   turnoAdmin: TurnoAdmin,
   registrarAccion: (cat: 'Daños', accion: string, desc: string, turno: TurnoAdmin) => void,
-  onCopiaEstado: (libroId: string, copiaId: string, estado: 'dañado' | 'disponible') => void
 ) {
-  const [danos, setDanos] = useState<Dano[]>(() => storage.getDanos());
+  const [danos, setDanos] = useState<Dano[]>([]);
+  const peticion = useRef(0);
+
+  const refrescar = useCallback(async () => {
+    const actual = ++peticion.current;
+    try {
+      const datos = await api.danos.list();
+      if (actual === peticion.current) setDanos(datos);
+    } catch (error) {
+      console.error('[danos]', describirError(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refrescar();
+    return onDataChange('danos', () => void refrescar());
+  }, [refrescar]);
 
   /* ── Registrar daño ── */
   const registrarDano = useCallback(
-    (data: NuevoDanoData): Dano => {
-      const actual = storage.getDanos();
-      const nuevo: Dano = {
-        id:          generarIdDano(actual),
-        libroId:     data.libroId,
-        libroTitulo: data.libroTitulo,
-        copiaId:     data.copiaId,
-        responsable: data.responsable,
-        severidad:   data.severidad,
-        descripcion: data.descripcion,
-        fecha:       new Date().toISOString(),
-        turnoAdmin,
-      };
-
-      const actualizado = [nuevo, ...actual];
-      storage.setDanos(actualizado);
-      setDanos(actualizado);
-
-      // Si el daño es catastrófico, la copia queda fuera de circulación
-      if (data.severidad === 'catastrofico') {
-        onCopiaEstado(data.libroId, data.copiaId, 'dañado');
+    async (data: NuevoDanoData): Promise<Dano | null> => {
+      if (!data.socioId) return null;
+      try {
+        const nuevo = await api.danos.create({
+          socioId: data.socioId,
+          copiaId: data.copiaId,
+          severidad: data.severidad,
+          descripcion: data.descripcion,
+          estadoPosterior: data.estadoPosterior,
+        });
+        notifyDataChange('danos', 'libros');
+        registrarAccion(
+          'Daños',
+          'Reporte de Daño Físico',
+          `Registrado daño [${severidadLabel(nuevo.severidad)}] a "${nuevo.libroTitulo}" atribuido a ${nuevo.responsable}. Detalle: ${nuevo.descripcion}`,
+          turnoAdmin
+        );
+        return nuevo;
+      } catch (error) {
+        console.error('[danos] crear:', describirError(error));
+        return null;
       }
-
-      registrarAccion(
-        'Daños',
-        'Reporte de Daño Físico',
-        `Registrado daño [${severidadLabel(data.severidad)}] a "${data.libroTitulo}" atribuido a ${data.responsable}. Detalle: ${data.descripcion}`,
-        turnoAdmin
-      );
-
-      return nuevo;
     },
-    [turnoAdmin, registrarAccion, onCopiaEstado]
+    [turnoAdmin, registrarAccion]
   );
 
   /* ── Eliminar daños por IDs ── */
   const eliminarDanos = useCallback(
-    (ids: string[]): void => {
-      setDanos((prev) => {
-        const idSet = new Set(ids);
-        // Restaurar copias dañadas a disponible al borrar el registro
-        prev
-          .filter((d) => idSet.has(d.id))
-          .forEach((d) => onCopiaEstado(d.libroId, d.copiaId, 'disponible'));
-
-        const actualizado = prev.filter((d) => !idSet.has(d.id));
-        storage.setDanos(actualizado);
-
-        registrarAccion(
-          'Daños',
-          'Registros de Daño Eliminados',
-          `Se eliminaron ${ids.length} registro${ids.length !== 1 ? 's' : ''} de daños.`,
-          turnoAdmin
-        );
-        return actualizado;
-      });
+    async (ids: string[]): Promise<void> => {
+      for (const id of ids) {
+        try {
+          await api.danos.remove(id);
+        } catch (error) {
+          console.error('[danos] eliminar:', describirError(error));
+        }
+      }
+      notifyDataChange('danos', 'libros');
+      registrarAccion(
+        'Daños',
+        'Registros de Daño Eliminados',
+        `Se eliminaron ${ids.length} registro${ids.length !== 1 ? 's' : ''} de daños.`,
+        turnoAdmin
+      );
     },
-    [turnoAdmin, registrarAccion, onCopiaEstado]
+    [turnoAdmin, registrarAccion]
   );
 
   return { danos, registrarDano, eliminarDanos };
@@ -104,5 +102,6 @@ function severidadLabel(s: SeveridadDano): string {
     case 'leve':        return 'Daño Leve';
     case 'moderado':    return 'Daño Moderado';
     case 'catastrofico': return 'CATASTRÓFICO';
+    default:            return 'Desconocido'; // Protección contra valores no mapeados
   }
 }

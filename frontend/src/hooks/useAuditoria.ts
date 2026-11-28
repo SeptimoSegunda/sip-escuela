@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AuditLog, CategoriaAudit, TurnoAdmin } from '@/types';
-import { storage } from '@/lib/storage';
+import { api, describirError, onDataChange } from '@/lib/api';
 
 /* ────────────────────────────────────────
    useAuditoria
@@ -10,12 +10,24 @@ import { storage } from '@/lib/storage';
    los demás hooks para registrar acciones.
 ──────────────────────────────────────── */
 
-function generarIdLog(): string {
-  return `LOG-${Date.now().toString().slice(-6)}`;
-}
-
 export function useAuditoria() {
-  const [logs, setLogs] = useState<AuditLog[]>(() => storage.getAuditLog());
+  const [logs, setLogs] = useState<AuditLog[]>([]);
+  const peticion = useRef(0);
+
+  const refrescar = useCallback(async () => {
+    const actual = ++peticion.current;
+    try {
+      const datos = await api.auditoria.list();
+      if (actual === peticion.current) setLogs(datos);
+    } catch (error) {
+      console.error('[auditoria]', describirError(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refrescar();
+    return onDataChange('auditoria', () => void refrescar());
+  }, [refrescar]);
 
   const registrarAccion = useCallback(
     (
@@ -24,20 +36,19 @@ export function useAuditoria() {
       descripcion: string,
       turno: TurnoAdmin
     ) => {
-      const entrada: AuditLog = {
-        id:          generarIdLog(),
-        fecha:       new Date().toISOString(),
-        admin:       turno,
-        categoria,
-        accion,
-        descripcion,
-      };
-
-      setLogs((prev) => {
-        const actualizado = [entrada, ...prev];
-        storage.setAuditLog(actualizado);
-        return actualizado;
-      });
+      void (async () => {
+        try {
+          const entrada = await api.auditoria.create({
+            categoria,
+            accion,
+            descripcion,
+            admin: turno,
+          });
+          setLogs((prev) => [entrada, ...prev]);
+        } catch (error) {
+          console.error('[auditoria] no se pudo registrar:', describirError(error));
+        }
+      })();
     },
     []
   );

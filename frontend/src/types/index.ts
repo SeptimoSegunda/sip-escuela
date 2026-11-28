@@ -11,6 +11,13 @@ export interface Copia {
 
 export type EstadoCopia = 'disponible' | 'prestado' | 'dañado' | 'perdido';
 
+export type RolAutor = 'principal' | 'secundario' | 'institucional';
+
+export interface AutorEntry {
+  nombre: string;
+  rol: RolAutor;
+}
+
 export interface Libro {
   id: string;
   isbn: string;
@@ -21,6 +28,7 @@ export interface Libro {
   ubicacion: string;
   portadaUrl?: string;   // base64 data URL o URL externa
   copias: Copia[];
+  autores?:              AutorEntry[];
   fechaAgregado: string; // ISO date string
   /* Campos extendidos (compatibles con dashUpdate) */
   edicion?:              string;
@@ -29,6 +37,10 @@ export interface Libro {
   clasificacion?:        string; // CDU
   libristica?:           string;
   tomo?:                 string;
+  mencionResponsabilidad?: string;
+  colaboradores?:        string;
+  nivel?:                string;
+  idioma?:               string;
   editorial?:            string;
   fechaPublicacion?:     string;
   lugarPublicacion?:     string;
@@ -44,17 +56,23 @@ export interface Libro {
 export type TipoSocio = 'estudiante' | 'docente' | 'otro';
 export type EstadoSocio = 'activo' | 'suspendido' | 'inactivo';
 
+export const LIMITES_PRESTAMOS: Record<TipoSocio, number> = {
+  estudiante: 1,
+  docente:    3,
+  otro:       1,
+};
+
 export interface Socio {
   id: string;
   apellido: string;
   nombre: string;
   tipo: TipoSocio;
-  anio?: string;        // e.g. "3°A"
-  turno?: 'mañana' | 'tarde';
+  dni: string;
   email?: string;
   estado: EstadoSocio;
   prestamosActivos: number;
-  fechaRegistro: string; // ISO date string
+  fechaRegistro: string; // ISO date string - created_at
+  fechaUltimaActualizacion?: string; // ISO date string - updated_at
 }
 
 /* ── Préstamo ──────────────────────────────────────────────── */
@@ -67,6 +85,8 @@ export interface Prestamo {
   copiaId: string;
   /** Nombre libre del prestatario (sin necesidad de socio registrado) */
   prestatario: string;
+  /** Referencia opcional al socio registrado */
+  socioId?: string;
   fechaPrestamo: string;  // ISO date string
   fechaLimite: string;    // ISO date string
   fechaDevolucion?: string;
@@ -76,6 +96,7 @@ export interface Prestamo {
 
 /* ── Daño ──────────────────────────────────────────────────── */
 export type SeveridadDano = 'leve' | 'moderado' | 'catastrofico';
+export type EstadoPosterior = 'disponible' | 'mantenimiento';
 
 export interface Dano {
   id: string;
@@ -84,10 +105,14 @@ export interface Dano {
   copiaId: string;
   /** Nombre libre del responsable (sin necesidad de socio registrado) */
   responsable: string;
+  /** Referencia opcional al socio registrado */
+  socioId?: string;
   severidad: SeveridadDano;
   descripcion: string;
   fecha: string;          // ISO date string
   turnoAdmin: TurnoAdmin;
+  /** Estado posterior del ejemplar tras el daño (usado en devoluciones con daño) */
+  estadoPosterior?: EstadoPosterior;
 }
 
 /* ── Auditoría ─────────────────────────────────────────────── */
@@ -128,4 +153,30 @@ export interface TopLibro {
   libroId: string;
   titulo: string;
   totalPrestamos: number;
+}
+
+/* ── Autor ────────────────────────────────────────────────────── */
+export interface Autor {
+  id: string;
+  nombre: string;
+  apellido: string;
+  fechaRegistro: string; // ISO date string
+  fechaUltimaActualizacion?: string;
+}
+
+export interface NuevoAutorData {
+  nombre: string;
+  apellido: string;
+}
+
+/* ── Editorial ────────────────────────────────────────────────── */
+export interface Editorial {
+  id: string;
+  nombre: string;
+  fechaRegistro: string; // ISO date string
+  fechaUltimaActualizacion?: string;
+}
+
+export interface NuevoEditorialData {
+  nombre: string;
 }

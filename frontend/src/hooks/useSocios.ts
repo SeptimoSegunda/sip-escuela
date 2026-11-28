@@ -1,27 +1,18 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Socio, TurnoAdmin, EstadoSocio } from '@/types';
-import { storage } from '@/lib/storage';
+import { api, describirError, notifyDataChange, onDataChange } from '@/lib/api';
 
 /* ────────────────────────────────────────
    useSocios — CRUD completo de socios
 ──────────────────────────────────────── */
 
-function generarIdSocio(socios: Socio[]): string {
-  const nums = socios
-    .map((s) => parseInt(s.id.replace(/\D/g, ''), 10))
-    .filter((n) => !isNaN(n));
-  const max = nums.length > 0 ? Math.max(...nums) : 1000;
-  return `S-${max + 1}`;
-}
-
 export interface NuevoSocioData {
   apellido: string;
   nombre: string;
   tipo: Socio['tipo'];
-  anio?: string;
-  turno?: 'mañana' | 'tarde';
+  dni: string;
   email?: string;
 }
 
@@ -29,61 +20,68 @@ export function useSocios(
   turnoAdmin: TurnoAdmin,
   registrarAccion: (cat: 'Socios', accion: string, desc: string, turno: TurnoAdmin) => void
 ) {
-  const [socios, setSocios] = useState<Socio[]>(() => storage.getSocios());
+  const [socios, setSocios] = useState<Socio[]>([]);
+  const peticion = useRef(0);
+
+  const refrescar = useCallback(async () => {
+    const actual = ++peticion.current;
+    try {
+      const datos = await api.socios.list();
+      if (actual === peticion.current) setSocios(datos);
+    } catch (error) {
+      console.error('[socios]', describirError(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refrescar();
+    return onDataChange('socios', () => void refrescar());
+  }, [refrescar]);
 
   /* ── Crear ── */
   const crearSocio = useCallback(
-    (data: NuevoSocioData): Socio => {
-      const actual = storage.getSocios();
-      const nuevo: Socio = {
-        id:              generarIdSocio(actual),
-        apellido:        data.apellido.trim(),
-        nombre:          data.nombre.trim(),
-        tipo:            data.tipo,
-        anio:            data.anio?.trim(),
-        turno:           data.turno,
-        email:           data.email?.trim(),
-        estado:          'activo',
-        prestamosActivos: 0,
-        fechaRegistro:   new Date().toISOString(),
-      };
-
-      const actualizado = [nuevo, ...actual];
-      storage.setSocios(actualizado);
-      setSocios(actualizado);
-
-      registrarAccion(
-        'Socios',
-        'Nuevo Socio Registrado',
-        `Registrado ${nuevo.tipo} ${nuevo.apellido}, ${nuevo.nombre} (ID: ${nuevo.id}).`,
-        turnoAdmin
-      );
-
-      return nuevo;
+    async (data: NuevoSocioData): Promise<Socio | null> => {
+      try {
+        const nuevo = await api.socios.create({
+          apellido: data.apellido.trim(),
+          nombre: data.nombre.trim(),
+          tipo: data.tipo,
+          dni: data.dni.trim(),
+          email: data.email?.trim() || undefined,
+          estado: 'activo',
+        });
+        notifyDataChange('socios');
+        registrarAccion(
+          'Socios',
+          'Nuevo Socio Registrado',
+          `Registrado ${nuevo.tipo} ${nuevo.apellido}, ${nuevo.nombre} (ID: ${nuevo.id}).`,
+          turnoAdmin
+        );
+        return nuevo;
+      } catch (error) {
+        console.error('[socios] crear:', describirError(error));
+        return null;
+      }
     },
     [turnoAdmin, registrarAccion]
   );
 
   /* ── Editar ── */
+  type SocioEditable = Omit<Socio, 'id' | 'fechaRegistro' | 'prestamosActivos' | 'fechaUltimaActualizacion'>;
   const editarSocio = useCallback(
-    (id: string, cambios: Partial<Omit<Socio, 'id' | 'fechaRegistro'>>): void => {
-      setSocios((prev) => {
-        const actualizado = prev.map((s) =>
-          s.id === id ? { ...s, ...cambios } : s
+    async (id: string, cambios: Partial<SocioEditable>): Promise<void> => {
+      try {
+        const socio = await api.socios.update(id, cambios);
+        notifyDataChange('socios');
+        registrarAccion(
+          'Socios',
+          'Socio Modificado',
+          `Actualizados datos de ${socio.apellido}, ${socio.nombre} (ID: ${id}).`,
+          turnoAdmin
         );
-        storage.setSocios(actualizado);
-
-        const socio = actualizado.find((s) => s.id === id);
-        if (socio) {
-          registrarAccion(
-            'Socios',
-            'Socio Modificado',
-            `Actualizados datos de ${socio.apellido}, ${socio.nombre} (ID: ${id}).`,
-            turnoAdmin
-          );
-        }
-        return actualizado;
-      });
+      } catch (error) {
+        console.error('[socios] editar:', describirError(error));
+      }
     },
     [turnoAdmin, registrarAccion]
   );
@@ -91,19 +89,18 @@ export function useSocios(
   /* ── Cambiar estado ── */
   const cambiarEstado = useCallback(
     (id: string, estado: EstadoSocio): void => {
-      editarSocio(id, { estado });
+      void editarSocio(id, { estado });
     },
     [editarSocio]
   );
 
   /* ── Eliminar ── */
   const eliminarSocio = useCallback(
-    (id: string): void => {
-      setSocios((prev) => {
-        const socio = prev.find((s) => s.id === id);
-        const actualizado = prev.filter((s) => s.id !== id);
-        storage.setSocios(actualizado);
-
+    async (id: string): Promise<void> => {
+      const socio = socios.find((s) => s.id === id);
+      try {
+        await api.socios.remove(id);
+        notifyDataChange('socios');
         if (socio) {
           registrarAccion(
             'Socios',
@@ -112,27 +109,12 @@ export function useSocios(
             turnoAdmin
           );
         }
-        return actualizado;
-      });
+      } catch (error) {
+        console.error('[socios] eliminar:', describirError(error));
+      }
     },
-    [turnoAdmin, registrarAccion]
+    [socios, turnoAdmin, registrarAccion]
   );
 
-  /* ── Incrementar/decrementar préstamos activos ── */
-  const ajustarPrestamosActivos = useCallback(
-    (socioId: string, delta: 1 | -1): void => {
-      setSocios((prev) => {
-        const actualizado = prev.map((s) =>
-          s.id === socioId
-            ? { ...s, prestamosActivos: Math.max(0, s.prestamosActivos + delta) }
-            : s
-        );
-        storage.setSocios(actualizado);
-        return actualizado;
-      });
-    },
-    []
-  );
-
-  return { socios, crearSocio, editarSocio, cambiarEstado, eliminarSocio, ajustarPrestamosActivos };
+  return { socios, crearSocio, editarSocio, cambiarEstado, eliminarSocio };
 }

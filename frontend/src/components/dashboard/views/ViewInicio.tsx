@@ -9,14 +9,16 @@ import {
   faCalendarCheck,
   faTriangleExclamation,
   faCalendarDays,
-  faChartPie,
   faUserClock,
   faFire,
+  faChevronLeft,
+  faChevronRight,
 } from '@fortawesome/free-solid-svg-icons';
 import type { Libro, Prestamo, Dano, AuditLog } from '@/types';
 import MetricCard from '@/components/dashboard/ui/MetricCard';
 import ReportCard, { BarChart, DonutChart } from '@/components/dashboard/ui/ReportCard';
-import Badge, { type BadgeVariant } from '@/components/dashboard/ui/Badge';
+import Badge from '@/components/dashboard/ui/Badge';
+import { formatFecha, estadoPrestamoToBadge } from '@/lib/utils';
 import styles from './ViewInicio.module.css';
 
 interface ViewInicioProps {
@@ -26,15 +28,24 @@ interface ViewInicioProps {
   auditLogs: AuditLog[];
 }
 
-/* ── Períodos disponibles ── */
-const PERIODOS = [
-  { value: 'all',     label: 'Todos los períodos' },
-  { value: '10-2026', label: 'Octubre 2026' },
-  { value: '09-2026', label: 'Septiembre 2026' },
-  { value: '08-2026', label: 'Agosto 2026' },
-  { value: '07-2026', label: 'Julio 2026' },
-  { value: '06-2026', label: 'Junio 2026' },
+/* ── Meses y años validos ── */
+const MESES = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
 ];
+
+// Generar años desde 2020 hasta el año actual
+const ANIOS = (() => {
+  const year = new Date().getFullYear();
+  const years = [];
+  for (let i = 2020; i <= year; i++) years.push(i);
+  return years;
+})();
+
+function formatPeriodo(mes: number, anio: number): string {
+  const mm = mes.toString().padStart(2, '0');
+  return `${mm}-${anio}`;
+}
 
 function matchPeriodo(isoDate: string, periodo: string): boolean {
   if (periodo === 'all') return true;
@@ -46,27 +57,13 @@ function matchPeriodo(isoDate: string, periodo: string): boolean {
   );
 }
 
-function formatFecha(iso: string): string {
-  try {
-    return new Date(iso).toLocaleDateString('es-AR', {
-      day: '2-digit', month: '2-digit', year: 'numeric',
-    });
-  } catch {
-    return iso;
-  }
-}
-
-function estadoToBadge(estado: string): BadgeVariant {
-  if (estado === 'prestado')  return 'borrowed';
-  if (estado === 'moroso')    return 'low';
-  if (estado === 'devuelto')  return 'available';
-  return 'neutral';
-}
-
 export default function ViewInicio({ libros, prestamos, danos, auditLogs }: ViewInicioProps) {
-  const [periodo, setPeriodo] = useState('09-2026');
+ const [mesSeleccionado, setMesSeleccionado] = useState(new Date().getMonth() + 1); // Septiembre como default
+  const [anioSeleccionado, setAnioSeleccionado] = useState(new Date().getFullYear());
 
-  /* ── Datos filtrados por período ── */
+  // Convertir a string para matchPeriodo
+  const periodo = formatPeriodo(mesSeleccionado, anioSeleccionado);
+
   const prestamosPeriodo = useMemo(
     () => prestamos.filter((p) => matchPeriodo(p.fechaPrestamo, periodo)),
     [prestamos, periodo]
@@ -75,6 +72,11 @@ export default function ViewInicio({ libros, prestamos, danos, auditLogs }: View
     () => auditLogs.filter((l) => matchPeriodo(l.fecha, periodo)),
     [auditLogs, periodo]
   );
+  // ✅ FIX: las incidencias (daños) ahora también se filtran por período
+  const danosPeriodo = useMemo(
+    () => danos.filter((d) => matchPeriodo(d.fecha, periodo)),
+    [danos, periodo]
+  );
 
   /* ── Métricas globales (sin filtro de período) ── */
   const librosEnEstanteria = useMemo(
@@ -82,9 +84,9 @@ export default function ViewInicio({ libros, prestamos, danos, auditLogs }: View
     [libros]
   );
   const prestamosActivos = prestamos.filter((p) => p.estado === 'prestado' || p.estado === 'moroso').length;
-  const totalIncidencias = danos.length;
 
   /* ── Métricas de período ── */
+  const totalIncidencias   = danosPeriodo.length;
   const totalPrestamosMes  = prestamosPeriodo.length;
   const prestadosPeriodo   = prestamosPeriodo.filter((p) => p.estado !== 'devuelto').length;
   const devueltosPeriodo   = prestamosPeriodo.filter((p) => p.estado === 'devuelto').length;
@@ -93,9 +95,6 @@ export default function ViewInicio({ libros, prestamos, danos, auditLogs }: View
   const accionesManana = auditPeriodo.filter((l) => l.admin === 'Turno Mañana').length;
   const accionesTarde  = auditPeriodo.filter((l) => l.admin === 'Turno Tarde').length;
   const maxAcciones    = Math.max(accionesManana, accionesTarde, 1);
-
-  /* ── Distribución de libros (donut simulado con barras) ── */
-  const totalDistribucion = prestadosPeriodo + devueltosPeriodo + danos.length || 1;
 
   /* ── Top 5 libros más solicitados en el período ── */
   const topLibros = useMemo(() => {
@@ -125,19 +124,45 @@ export default function ViewInicio({ libros, prestamos, danos, auditLogs }: View
           </p>
         </div>
         <div className={styles.periodoSelector}>
-          <label htmlFor="selectReportMonth" className={styles.periodoLabel}>
+          <label className={styles.periodoLabel}>
             <FontAwesomeIcon icon={faCalendarDays} /> Período:
           </label>
-          <select
-            id="selectReportMonth"
-            className={styles.periodoSelect}
-            value={periodo}
-            onChange={(e) => setPeriodo(e.target.value)}
-          >
-            {PERIODOS.map((p) => (
-              <option key={p.value} value={p.value}>{p.label}</option>
-            ))}
-          </select>
+          <div className={styles.calendarpicker}>
+            <button
+              type="button"
+              className={styles.calNavBtn}
+              onClick={() => setAnioSeleccionado((a) => Math.max(2020, a - 1))}
+              aria-label="Año anterior"
+            >
+              <FontAwesomeIcon icon={faChevronLeft} />
+            </button>
+            <select
+              className={styles.calSelect}
+              value={anioSeleccionado}
+              onChange={(e) => setAnioSeleccionado(parseInt(e.target.value))}
+            >
+              {ANIOS.map((a) => (
+                <option key={a} value={a}>{a}</option>
+              ))}
+            </select>
+            <select
+              className={styles.calSelect}
+              value={mesSeleccionado}
+              onChange={(e) => setMesSeleccionado(parseInt(e.target.value))}
+            >
+              {Array.from({ length: 12 }, (_, i) => (
+                <option key={i} value={i + 1}>{MESES[i]}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className={styles.calNavBtn}
+              onClick={() => setAnioSeleccionado((a) => Math.min(new Date().getFullYear(), a + 1))}
+              aria-label="Año siguiente"
+            >
+              <FontAwesomeIcon icon={faChevronRight} />
+            </button>
+          </div>
         </div>
       </section>
 
@@ -167,7 +192,7 @@ export default function ViewInicio({ libros, prestamos, danos, auditLogs }: View
         <MetricCard
           icon={faTriangleExclamation}
           value={totalIncidencias}
-          label="Total Incidencias"
+          label="Incidencias en Período"
           variant="terracotta"
           id="statTotalIncidencias"
         />
@@ -183,9 +208,9 @@ export default function ViewInicio({ libros, prestamos, danos, auditLogs }: View
           <DonutChart
             label="ejemplares"
             slices={[
-              { label: 'Prestados / Morosos', value: prestadosPeriodo, color: 'var(--navy)' },
-              { label: 'Devueltos',           value: devueltosPeriodo, color: 'var(--accent-salvia)' },
-              { label: 'Incidencias (daños)', value: danos.length,     color: '#e07b54' },
+              { label: 'Prestados / Morosos', value: prestadosPeriodo,    color: 'var(--navy)' },
+              { label: 'Devueltos',           value: devueltosPeriodo,    color: 'var(--accent-salvia)' },
+              { label: 'Incidencias (daños)', value: danosPeriodo.length, color: '#e07b54' },
             ]}
           />
         </ReportCard>
@@ -218,12 +243,11 @@ export default function ViewInicio({ libros, prestamos, danos, auditLogs }: View
       </div>
 
       {/* Fila inferior: Historial + Top libros */}
-      <div className={styles.dashGridBottom}>
-        {/* Historial de préstamos — span 2 */}
+      <div className={styles.dashGrid}>
+        {/* Historial de préstamos */}
         <ReportCard
           title="Historial de Préstamos"
           subtitle="Registro de movimientos en el período seleccionado"
-          span={2}
           id="repTableBody"
         >
           <div className={styles.historialHeader}>
@@ -264,7 +288,7 @@ export default function ViewInicio({ libros, prestamos, danos, auditLogs }: View
                           {vencido && ' ⚠'}
                         </td>
                         <td>
-                          <Badge variant={estadoToBadge(p.estado)}>
+                          <Badge variant={estadoPrestamoToBadge(p.estado)}>
                             {p.estado === 'prestado' ? 'Activo' : p.estado.charAt(0).toUpperCase() + p.estado.slice(1)}
                           </Badge>
                         </td>

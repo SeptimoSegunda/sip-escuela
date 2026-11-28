@@ -6,6 +6,8 @@ import { useLibros }     from './useLibros';
 import { useSocios }     from './useSocios';
 import { usePrestamos }  from './usePrestamos';
 import { useDanos }      from './useDanos';
+import { useAutores }    from './useAutores';
+import { useEditoriales } from './useEditoriales';
 import { storage }       from '@/lib/storage';
 import type { TurnoAdmin } from '@/types';
 
@@ -60,21 +62,68 @@ export function useDashboard() {
     editarSocio,
     cambiarEstado: cambiarEstadoSocio,
     eliminarSocio,
-    ajustarPrestamosActivos,
   } = useSocios(turnoAdmin, (_, accion, desc) => logSocios(accion, desc));
 
   /* ── Préstamos ── */
   const { prestamos, crearPrestamo, registrarDevolucion, eliminarPrestamos } = usePrestamos(
     turnoAdmin,
     (_, accion, desc) => logPrestamos(accion, desc),
-    cambiarEstadoCopia,
   );
 
   /* ── Daños ── */
   const { danos, registrarDano, eliminarDanos } = useDanos(
     turnoAdmin,
-    (_, accion, desc) => logDanos(accion, desc),
-    (libroId, copiaId, estado) => cambiarEstadoCopia(libroId, copiaId, estado)
+    (_, accion, desc) => logDanos(accion, desc)
+  );
+
+  /* ── Autores ── */
+  const { autores, crearAutor, editarAutor, eliminarAutor } = useAutores(
+    turnoAdmin,
+    (_, accion, desc) => logLibros(accion, desc)
+  );
+
+  /* ── Editoriales ── */
+  const { editoriales, crearEditorial, editarEditorial, eliminarEditorial } = useEditoriales(
+    turnoAdmin,
+    (_, accion, desc) => logLibros(accion, desc)
+  );
+
+  /* ── Crear préstamo (el backend calcula contadores y disponibilidad) ── */
+  const crearPrestamoConSocio = useCallback(
+    (data: Parameters<typeof crearPrestamo>[0]) => crearPrestamo(data),
+    [crearPrestamo]
+  );
+
+  /* ── Eliminar préstamos (el backend libera las copias) ── */
+  const eliminarPrestamosConSocio = useCallback(
+    (ids: string[]) => eliminarPrestamos(ids),
+    [eliminarPrestamos]
+  );
+
+  /* ── Devolución con daño — orquesta préstamos + daños ── */
+  const registrarDevolucionConDano = useCallback(
+    async (data: Parameters<typeof registrarDevolucion>[0]) => {
+      // Leer el préstamo ANTES de registrar la devolución
+      const prestamo = prestamos.find((p) => p.id === data.prestamoId);
+
+      // 1. Registrar la devolución (libera la copia)
+      await registrarDevolucion(data);
+
+      // 2. Si hay daño, crear el registro (el backend ajusta el estado)
+      if (prestamo && data.dano) {
+        await registrarDano({
+          libroId:        prestamo.libroId,
+          libroTitulo:    prestamo.libroTitulo,
+          copiaId:        prestamo.copiaId,
+          responsable:    prestamo.prestatario,
+          socioId:        prestamo.socioId,
+          severidad:      data.dano.severidad,
+          descripcion:    data.dano.descripcion,
+          estadoPosterior: data.dano.estadoPosterior,
+        });
+      }
+    },
+    [prestamos, registrarDevolucion, registrarDano]
   );
 
   return {
@@ -102,13 +151,23 @@ export function useDashboard() {
     eliminarSocio,
 
     /* Acciones — Préstamos */
-    crearPrestamo,
-    registrarDevolucion,
-    eliminarPrestamos,
+    crearPrestamo: crearPrestamoConSocio,
+    registrarDevolucion: registrarDevolucionConDano,
+    eliminarPrestamos: eliminarPrestamosConSocio,
 
     /* Acciones — Daños */
     registrarDano,
     eliminarDanos,
+
+    /* Acciones — Autores y Editoriales */
+    autores,
+    editoriales,
+    crearAutor,
+    editarAutor,
+    eliminarAutor,
+    crearEditorial,
+    editarEditorial,
+    eliminarEditorial,
 
     /* Auditoría */
     exportarAuditoria,
