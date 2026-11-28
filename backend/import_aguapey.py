@@ -27,7 +27,7 @@ from sqlalchemy import func
 
 from app import models  # noqa: F401
 from app.config import Base, SessionLocal, engine
-from app.models import Autor, Copia, Dano, Editorial, Libro, Prestamo
+from app.models import Autor, Copia, Dano, Editorial, Libro, LibroAutor, Prestamo
 
 NS = {
     "m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
@@ -113,14 +113,14 @@ def _texto_o_none(valor) -> str | None:
     return _texto(valor) or None
 
 
-def _anio(valor) -> int | None:
+def _anio(valor) -> str | None:
     m = re.search(r"(\d{4})", str(valor))
-    return int(m.group(1)) if m else None
+    return m.group(1) if m else None
 
 
-def _paginas(valor) -> int | None:
+def _paginas(valor) -> str | None:
     m = re.match(r"\s*(\d+)", str(valor))
-    return int(m.group(1)) if m else None
+    return m.group(1) if m else None
 
 
 def _idioma(valor) -> str | None:
@@ -153,6 +153,7 @@ class Fila:
 # ── Importación ─────────────────────────────────────────
 
 def limpiar_catalogo(db) -> None:
+    db.query(LibroAutor).delete()
     db.query(Dano).delete()
     db.query(Prestamo).delete()
     db.query(Copia).delete()
@@ -248,6 +249,9 @@ def main() -> None:
             autor = get_autor(libros.get(fila, "Autor"))
             editorial = get_editorial(libros.get(fila, "Editorial"))
 
+            genero = _texto_o_none(libros.get(fila, "Género / clasificación"))
+            materias = _texto_o_none(libros.get(fila, "Materias"))
+
             libro = Libro(
                 titulo=_texto_o_none(libros.get(fila, "Título")) or "Sin título",
                 subtitulo=_texto_o_none(libros.get(fila, "Subtítulo")),
@@ -262,18 +266,32 @@ def main() -> None:
                 isbn=isbn,
                 paginas=_paginas(libros.get(fila, "Páginas")),
                 serie=_texto_o_none(libros.get(fila, "Serie")),
-                materias=_texto_o_none(libros.get(fila, "Materias")),
-                genero_clasificacion=_texto_o_none(
-                    libros.get(fila, "Género / clasificación")
-                ),
+                materias=materias,
+                genero_clasificacion=genero,
                 colaboradores=_texto_o_none(libros.get(fila, "Colaboradores")),
                 nivel=_texto_o_none(libros.get(fila, "Nivel")),
                 resumen=_texto_o_none(libros.get(fila, "Resumen")),
                 contenido=_texto_o_none(libros.get(fila, "Contenido")),
                 idioma=_idioma(libros.get(fila, "Idioma")),
+                # Campos del contrato del frontend
+                categoria=genero or "General",
+                ubicacion="Estante Principal",
+                libristica=_texto_o_none(libros.get(fila, "Serie")),
+                temas=materias,
+                termino_materia=materias,
+                nota_general=_texto_o_none(libros.get(fila, "Resumen")),
+                nota_contenido=_texto_o_none(libros.get(fila, "Contenido")),
             )
             db.add(libro)
             db.flush()
+
+            if autor:
+                db.add(
+                    LibroAutor(
+                        libro_id=libro.id, autor_id=autor.id, rol="principal"
+                    )
+                )
+
             libros_por_codigo[codigo] = libro.id
             libros_creados += 1
 
@@ -326,6 +344,24 @@ def main() -> None:
         print(f"[OK] Copias importadas: {copias_creadas}")
         print(f"     Inventarios duplicados -> NULL: {inv_duplicados}")
         print(f"     Filas de ejemplar sin libro: {sin_libro}")
+
+        # El frontend muestra siempre un número de inventario: a las copias
+        # que quedaron sin uno se les asigna un código estable.
+        faltantes = (
+            db.query(Copia).filter(Copia.inventario_num.is_(None)).all()
+        )
+        for copia in faltantes:
+            candidato = f"INV-{copia.id:05d}"
+            while (
+                db.query(Copia)
+                .filter(Copia.inventario_num == candidato)
+                .first()
+            ):
+                candidato += "X"
+            copia.inventario_num = candidato
+        db.commit()
+        print(f"     Inventarios generados: {len(faltantes)}")
+
         print(
             "[OK] Totales en base: "
             f"autores={db.query(Autor).count()}, "

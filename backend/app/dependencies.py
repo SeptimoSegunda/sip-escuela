@@ -10,7 +10,7 @@ TURNOS_VALIDOS = {"mañana", "tarde"}
 
 
 def normalizar_turno(valor: str) -> str:
-    """Acepta 'mañana' o 'manana' (sin acento) y devuelve el valor canónico."""
+    """Acepta 'mañana', 'manana', 'Turno Mañana' o 'Turno Tarde'."""
     sin_acentos = (
         unicodedata.normalize("NFKD", valor)
         .encode("ascii", "ignore")
@@ -18,7 +18,25 @@ def normalizar_turno(valor: str) -> str:
         .lower()
         .strip()
     )
+    sin_acentos = sin_acentos.replace("turno", "").strip()
     return "mañana" if sin_acentos == "manana" else sin_acentos
+
+
+def get_turno_opcional(
+    x_active_shift: str | None = Header(
+        default=None,
+        alias="X-Active-Shift",
+        description="Turno activo: 'mañana' o 'tarde'",
+    ),
+    db: Session = Depends(get_db),
+) -> Usuario | None:
+    """Igual que get_turno_actual pero devuelve None si no hay header válido."""
+    if not x_active_shift:
+        return None
+    try:
+        return get_turno_actual(x_active_shift=x_active_shift, db=db)
+    except HTTPException:
+        return None
 
 
 def get_turno_actual(
@@ -31,16 +49,13 @@ def get_turno_actual(
     Lanza 404 si el turno no está configurado en BD.
     """
     if not x_active_shift:
-        print(">>> [TURNOS] FALTA header X-Active-Shift en la petición")
         raise HTTPException(
             status_code=400,
             detail="Falta header X-Active-Shift. Iniciá sesión para establecer el turno."
         )
 
     turno = normalizar_turno(x_active_shift)
-    print(f">>> [TURNOS] Header X-Active-Shift recibido: '{turno}'")
     if turno not in TURNOS_VALIDOS:
-        print(f">>> [TURNOS] Turno inválido: '{turno}'")
         raise HTTPException(
             status_code=400,
             detail="Header X-Active-Shift inválido. Use 'mañana' o 'tarde'."
@@ -48,10 +63,8 @@ def get_turno_actual(
 
     usuario = db.query(Usuario).filter(Usuario.turno == turno, Usuario.activo == True).first()
     if not usuario:
-        print(f">>> [TURNOS] No hay usuario activo para turno '{turno}' en la BD")
         raise HTTPException(
             status_code=404,
             detail=f"Usuario para turno '{turno}' no configurado en la base de datos."
         )
-    print(f">>> [TURNOS] Usuario OK: id={usuario.id}, turno={usuario.turno}")
     return usuario

@@ -1,88 +1,81 @@
-from datetime import date, datetime
+from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
+
+from app.utils.ids import IdCopia, IdLibro, IdSocio
 
 TipoSocio = Literal["estudiante", "docente", "otro"]
-Idioma = Literal["español", "inglés"]
+EstadoSocio = Literal["activo", "suspendido", "inactivo"]
 Modalidad = Literal["domicilio", "sala", "no disponible"]
 EstadoCopia = Literal["disponible", "prestado", "dañado", "perdido"]
 EstadoPrestamo = Literal["prestado", "devuelto", "moroso"]
 SeveridadDano = Literal["leve", "moderado", "catastrofico"]
+EstadoPosterior = Literal["disponible", "mantenimiento"]
+RolAutor = Literal["principal", "secundario", "institucional"]
+
+
+class BaseSchema(BaseModel):
+    """Acepta y emite camelCase, que es el contrato del frontend."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        from_attributes=True,
+    )
 
 
 # ── Socio ───────────────────────────────────────────────
 
-class SocioCreate(BaseModel):
+class SocioCreate(BaseSchema):
     nombre: str
     apellido: str
     dni: str
     email: str | None = None
     tipo: TipoSocio
+    estado: EstadoSocio = "activo"
 
 
-class SocioUpdate(BaseModel):
+class SocioUpdate(BaseSchema):
     nombre: str | None = None
     apellido: str | None = None
     dni: str | None = None
     email: str | None = None
     tipo: TipoSocio | None = None
-
-
-class SocioResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    nombre: str
-    apellido: str
-    dni: str
-    email: str | None
-    tipo: str
-    created_at: datetime
-    updated_at: datetime
+    estado: EstadoSocio | None = None
 
 
 # ── Autor ───────────────────────────────────────────────
 
-class AutorCreate(BaseModel):
-    nombre_apellido: str
+class AutorCreate(BaseSchema):
+    nombre: str | None = None
+    apellido: str | None = None
+    nombre_apellido: str | None = None
     tipo_autor: str | None = "escritor"
 
 
-class AutorUpdate(BaseModel):
+class AutorUpdate(BaseSchema):
+    nombre: str | None = None
+    apellido: str | None = None
     nombre_apellido: str | None = None
     tipo_autor: str | None = None
 
 
-class AutorResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    nombre_apellido: str
-    tipo_autor: str
-
-
 # ── Editorial ───────────────────────────────────────────
 
-class EditorialCreate(BaseModel):
+class EditorialCreate(BaseSchema):
     nombre: str
 
 
-class EditorialUpdate(BaseModel):
+class EditorialUpdate(BaseSchema):
     nombre: str | None = None
-
-
-class EditorialResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    nombre: str
 
 
 # ── Copia ───────────────────────────────────────────────
 
-class CopiaCreate(BaseModel):
-    libro_id: int
+class CopiaInput(BaseSchema):
+    id: str | None = None
     inventario_num: str | None = None
     clasificacion: str | None = None
     signatura: str | None = None
@@ -90,7 +83,16 @@ class CopiaCreate(BaseModel):
     estado: EstadoCopia = "disponible"
 
 
-class CopiaUpdate(BaseModel):
+class CopiaCreate(BaseSchema):
+    libro_id: IdLibro
+    inventario_num: str | None = None
+    clasificacion: str | None = None
+    signatura: str | None = None
+    modalidad: Modalidad | None = None
+    estado: EstadoCopia = "disponible"
+
+
+class CopiaUpdate(BaseSchema):
     inventario_num: str | None = None
     clasificacion: str | None = None
     signatura: str | None = None
@@ -98,206 +100,137 @@ class CopiaUpdate(BaseModel):
     estado: EstadoCopia | None = None
 
 
-class CopiaResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    libro_id: int
-    inventario_num: str | None
-    clasificacion: str | None
-    signatura: str | None
-    modalidad: str | None
-    estado: str
-    created_at: datetime
-
-
 # ── Libro ───────────────────────────────────────────────
 
-class LibroCreate(BaseModel):
+class AutorEntryInput(BaseSchema):
+    nombre: str
+    rol: RolAutor = "principal"
+
+
+class LibroCreate(BaseSchema):
     titulo: str
     subtitulo: str | None = None
-    id_autor: int | None = None
-    autor: str | None = None  # atajo: se crea/reutiliza el autor por nombre
-    mencion_responsabilidad: str | None = None
-    edicion: str | None = None
-    lugar_publicacion: str | None = None
-    id_editorial: int | None = None
-    editorial: str | None = None  # atajo: se crea/reutiliza la editorial por nombre
-    anio_publicacion: int | None = None
+    autor: str | None = None
+    autores: list[AutorEntryInput] = Field(default_factory=list)
+    categoria: str | None = None
+    ubicacion: str | None = None
+    portada_url: str | None = None
     isbn: str | None = None
-    paginas: int | None = None
-    serie: str | None = None
-    materias: str | None = None
-    genero_clasificacion: str | None = None
+    editorial: str | None = None
+    edicion: str | None = None
+    extension: str | None = None
+    inventario: str | None = None
+    clasificacion: str | None = None
+    libristica: str | None = None
+    tomo: str | None = None
+    mencion_responsabilidad: str | None = None
     colaboradores: str | None = None
     nivel: str | None = None
-    resumen: str | None = None
-    contenido: str | None = None
-    idioma: Idioma | None = None
+    idioma: str | None = None
+    fecha_publicacion: str | None = None
+    lugar_publicacion: str | None = None
+    temas: str | None = None
+    termino_materia: str | None = None
+    coleccion_personal: str | None = None
+    coleccion_institucional: str | None = None
+    nota_general: str | None = None
+    nota_contenido: str | None = None
+    copias: list[CopiaInput] = Field(default_factory=list)
 
 
-class LibroUpdate(BaseModel):
+class LibroUpdate(BaseSchema):
     titulo: str | None = None
     subtitulo: str | None = None
-    id_autor: int | None = None
     autor: str | None = None
-    mencion_responsabilidad: str | None = None
-    edicion: str | None = None
-    lugar_publicacion: str | None = None
-    id_editorial: int | None = None
-    editorial: str | None = None
-    anio_publicacion: int | None = None
+    autores: list[AutorEntryInput] | None = None
+    categoria: str | None = None
+    ubicacion: str | None = None
+    portada_url: str | None = None
     isbn: str | None = None
-    paginas: int | None = None
-    serie: str | None = None
-    materias: str | None = None
-    genero_clasificacion: str | None = None
+    editorial: str | None = None
+    edicion: str | None = None
+    extension: str | None = None
+    inventario: str | None = None
+    clasificacion: str | None = None
+    libristica: str | None = None
+    tomo: str | None = None
+    mencion_responsabilidad: str | None = None
     colaboradores: str | None = None
     nivel: str | None = None
-    resumen: str | None = None
-    contenido: str | None = None
-    idioma: Idioma | None = None
-
-
-class LibroResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    titulo: str
-    subtitulo: str | None
-    id_autor: int | None
-    mencion_responsabilidad: str | None
-    edicion: str | None
-    lugar_publicacion: str | None
-    id_editorial: int | None
-    anio_publicacion: int | None
-    isbn: str | None
-    paginas: int | None
-    serie: str | None
-    materias: str | None
-    genero_clasificacion: str | None
-    colaboradores: str | None
-    nivel: str | None
-    resumen: str | None
-    contenido: str | None
-    idioma: str | None
-    created_at: datetime
-    autor_detalle: AutorResponse | None = None
-    editorial_detalle: EditorialResponse | None = None
-    copias: list[CopiaResponse] = []
+    idioma: str | None = None
+    fecha_publicacion: str | None = None
+    lugar_publicacion: str | None = None
+    temas: str | None = None
+    termino_materia: str | None = None
+    coleccion_personal: str | None = None
+    coleccion_institucional: str | None = None
+    nota_general: str | None = None
+    nota_contenido: str | None = None
+    copias: list[CopiaInput] | None = None
 
 
 # ── Prestamo ────────────────────────────────────────────
 
-class PrestamoCreate(BaseModel):
-    id_prestamo: str
-    fecha_prestamo: date
-    fecha_limite: date
+class PrestamoCreate(BaseSchema):
+    socio_id: IdSocio
+    copia_id: IdCopia
+    fecha_prestamo: datetime | None = None
+    fecha_limite: datetime | None = None
     estado: EstadoPrestamo = "prestado"
-    id_socio: int
-    copia_id: int
 
 
-class PrestamoUpdate(BaseModel):
-    id_prestamo: str | None = None
-    fecha_prestamo: date | None = None
-    fecha_limite: date | None = None
-    fecha_devolucion: date | None = None
+class PrestamoUpdate(BaseSchema):
     estado: EstadoPrestamo | None = None
-    id_socio: int | None = None
-    copia_id: int | None = None
-
-
-class PrestamoResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    id_prestamo: str
-    fecha_prestamo: date
-    fecha_limite: date
-    fecha_devolucion: date | None
-    estado: str
-    id_socio: int
-    copia_id: int
-    id_usuario: int
-    created_at: datetime
-    updated_at: datetime
-    socio: SocioResponse | None = None
-    copia: CopiaResponse | None = None
-    libro: LibroResponse | None = None
+    fecha_devolucion: datetime | None = None
+    fecha_limite: datetime | None = None
+    copia_id: IdCopia | None = None
 
 
 # ── Dano ────────────────────────────────────────────────
 
-class DanoCreate(BaseModel):
-    copia_id: int
-    socio_id: int
+class DanoCreate(BaseSchema):
+    copia_id: IdCopia
+    socio_id: IdSocio
     severidad: SeveridadDano
     descripcion: str
-    fecha: date | None = None
+    fecha: datetime | None = None
+    estado_posterior: EstadoPosterior | None = None
 
 
-class DanoUpdate(BaseModel):
+class DanoUpdate(BaseSchema):
     severidad: SeveridadDano | None = None
     descripcion: str | None = None
-    fecha: date | None = None
-
-
-class DanoResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    copia_id: int
-    socio_id: int
-    severidad: str
-    descripcion: str
-    fecha: date
-    id_usuario: int
-    created_at: datetime
-    socio: SocioResponse | None = None
-    copia: CopiaResponse | None = None
-    libro: LibroResponse | None = None
+    fecha: datetime | None = None
+    estado_posterior: EstadoPosterior | None = None
 
 
 # ── Usuario ─────────────────────────────────────────────
 
-class UsuarioCreate(BaseModel):
+class UsuarioCreate(BaseSchema):
     nombre: str
     turno: str | None = None
+    username: str | None = None
+    contrasena: str | None = None
 
 
-class UsuarioUpdate(BaseModel):
+class UsuarioUpdate(BaseSchema):
     nombre: str | None = None
     turno: str | None = None
+    username: str | None = None
+    contrasena: str | None = None
+    activo: bool | None = None
 
 
-class UsuarioResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    nombre: str
-    turno: str | None
-    activo: bool
-
-
-class UsuarioTurnoResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    nombre: str
-    turno: str
-    activo: bool
+class LoginRequest(BaseSchema):
+    usuario: str
+    contrasena: str
 
 
 # ── Auditoria ───────────────────────────────────────────
 
-class AuditoriaResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    endpoint: str
-    metodo: str
-    status_code: int
-    duracion_ms: int
-    id_usuario: int | None
-    created_at: datetime
+class AuditoriaCreate(BaseSchema):
+    categoria: str
+    accion: str
+    descripcion: str = ""
+    admin: str | None = None
+    fecha: datetime | None = None
