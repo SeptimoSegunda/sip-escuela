@@ -1,12 +1,13 @@
 #!/usr/bin/env python
-"""Puebla los 2 turnos fijos con sus credenciales de acceso.
+"""Crea (o restablece) los 2 usuarios de turno con sus credenciales.
 
 Credenciales por defecto:
     mañana / 1234
     tarde  / 1234
 
-Los socios quedan vacíos por decisión del proyecto; los libros se cargan
-con import_aguapey.py. Re-ejecutar este script restablece las contraseñas.
+Es idempotente: si el usuario ya existe, actualiza su contraseña y lo
+reactiva. Ejecutar desde backend/:
+    .\\venv\\Scripts\\python.exe crear_usuarios.py
 """
 from app import models  # noqa: F401
 from app.config import Base, SessionLocal, engine
@@ -41,7 +42,7 @@ def main() -> None:
                     )
                 )
         db.commit()
-        print("[OK] Usuarios sembrados: mañana/1234 y tarde/1234")
+        print("[OK] Usuarios creados/actualizados: mañana/1234 y tarde/1234")
     finally:
         db.close()
 

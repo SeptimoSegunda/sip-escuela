@@ -267,8 +267,8 @@ cd backend
 # 1. Recrear el esquema (borra todos los datos)
 ..\venv\Scripts\python.exe reset_db.py
 
-# 2. Sembrar los 2 turnos con credenciales (mañana/1234, tarde/1234)
-..\venv\Scripts\python.exe seed.py
+# 2. Crear los 2 usuarios de turno con credenciales (mañana/1234, tarde/1234)
+..\venv\Scripts\python.exe crear_usuarios.py
 
 # 3. Importar el Excel AGUAPEY (709 libros, 2200 ejemplares)
 ..\venv\Scripts\python.exe import_aguapey.py --force

@@ -1,3 +1,6 @@
+# TODO(deuda-tecnica): este módulo no está conectado/importado actualmente.
+# Queda pendiente evaluar su integración en app/main.py o su retiro futuro.
+
 import logging
 import sys
 import time

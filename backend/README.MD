@@ -25,7 +25,7 @@ backend/
 ├── docs/api.md               # Documentación de endpoints
 ├── import_aguapey.py         # Importador del Excel AGUAPEY
 ├── reset_db.py               # Recrea el esquema desde models.py
-├── seed.py                   # Siembra los 2 turnos
+├── crear_usuarios.py         # Crea los 2 usuarios de turno
 ├── test_api.py               # Suite de pruebas (55 casos)
 ├── .env                      # Variables de desarrollo
 └── requirements.txt
@@ -80,8 +80,8 @@ cd backend
 # 1. Recrear el esquema (borra todos los datos)
 python reset_db.py
 
-# 2. Sembrar los 2 turnos (mañana y tarde)
-python seed.py
+# 2. Crear los 2 usuarios de turno (mañana y tarde)
+python crear_usuarios.py
 
 # 3. Importar el catálogo AGUAPEY (709 libros / 2.200 ejemplares)
 python import_aguapey.py
